@@ -207,6 +207,13 @@ final class ItemActionsTests: XCTestCase {
         XCTAssertEqual(APIError.http(status: 409, body: #"{"detail": "busy"}"#).serverMessage, "busy")
     }
 
+    func testCutMismatchRefusalCarriesItsCodeAndSentence() {
+        let body = #"{"detail": {"code": "cut_mismatch", "detail": "TheTVDB cuts season 1 into 3 episodes.", "seasons": [1], "cut_check": []}}"#
+        let error = APIError.http(status: 409, body: body)
+        XCTAssertEqual(error.code, "cut_mismatch")
+        XCTAssertEqual(error.serverMessage, "TheTVDB cuts season 1 into 3 episodes.")
+    }
+
     func testApplyNumberingBodyAndRunSummary() async throws {
         let api = client(#"{"run_id": 42}"#)
         // The preview's plan_hash is what apply checks; the legacy hash isn't

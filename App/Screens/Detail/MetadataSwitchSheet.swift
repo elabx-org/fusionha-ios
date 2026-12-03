@@ -279,7 +279,11 @@ struct MetadataSwitchSheet: View {
                 failure = "Couldn't switch \(detail.title) — see Activity for details."
             }
         } catch let error as APIError {
-            if case .http(409, _) = error {
+            if case .http(409, _) = error, error.code == "cut_mismatch" {
+                // The new source cuts a season into different episodes (0.4.248):
+                // a fresh review would refuse again, so say why and stay here.
+                failure = error.serverMessage
+            } else if case .http(409, _) = error {
                 failure = "The plan changed since you reviewed it. Review it again."
                 self.plan = nil
                 step = .match
