@@ -3,8 +3,12 @@ import UIKit
 
 /// The launch after a freeze (`HangRecorder`): a glass capsule at the top of
 /// the window offers the report. Copy puts it on the clipboard for the owner
-/// to send on; either button deletes it, so it shows once.
+/// to send on; either button deletes it, so it shows once. Off unless the
+/// owner turns on "Offer freeze reports" (Settings > Maintenance, owner
+/// 2026-12-10: the pop-up was in the way); off, a report is dropped unseen.
 struct HangReportBanner: View {
+    static let enabledKey = "fusionha.hang-report-banner"
+    @AppStorage(Self.enabledKey) private var enabled = false
     @State private var report: String?
     @State private var copied = false
 
@@ -56,6 +60,7 @@ struct HangReportBanner: View {
             }
         }
         .task {
+            guard enabled else { discard(); return }
             report = try? String(contentsOf: HangRecorder.reportURL, encoding: .utf8)
         }
     }

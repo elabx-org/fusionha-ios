@@ -7,6 +7,7 @@ struct PerformanceReportsSection: View {
     @State private var count = 0
     @State private var newest: Date?
     @State private var confirmClear = false
+    @AppStorage(HangReportBanner.enabledKey) private var offerFreezeReports = false
 
     var body: some View {
         SettingsSection("Performance reports",
@@ -23,6 +24,11 @@ struct PerformanceReportsSection: View {
                 .buttonStyle(.web(.primary))
                 .disabled(count == 0)
             }
+            Toggle(isOn: $offerFreezeReports) {
+                FieldLabel(label: "Offer freeze reports",
+                           description: "After the app freezes or a title gets stuck, show a banner at the next launch to copy a report.")
+            }
+            .tint(Theme.indigo)
             SettingValueRow(label: "Clear reports", description: "Deletes the saved reports from this device.") {
                 Button("Clear") { confirmClear = true }
                     .buttonStyle(.web(.danger))
