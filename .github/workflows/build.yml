@@ -7,14 +7,10 @@ on:
     branches: [main, "feat/**", "claude/**"]
     tags: ["v*"]
   pull_request:
-    # labeled: adding the `screenshots` or `perf` label starts a run.
+    # labeled: adding the `perf` label starts a run.
     types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
     inputs:
-      screenshots:
-        description: "Simulator and iPhone Duo screenshots (about an hour)"
-        type: boolean
-        default: false
       perf:
         description: "Perf check (Activity, and the Library on the iPhone Duo's open inner display)"
         type: boolean
@@ -30,11 +26,7 @@ on:
         options: [all, activity, library, v2open, v2session, v2frames, v2shots]
         default: all
       shots_only:
-        description: "Only the simulator screenshots whose name matches this regex (e.g. ^palette-); skips iPhone Duo and adds to the published set"
-        type: string
-        default: ""
-      duo_only:
-        description: "Quick iPhone Duo check (about 15 min): only the folded Duo shots whose name matches this regex (e.g. detail|library, or . for all); skips tests, the IPA and the other screenshots"
+        description: "With perf_scope v2shots: only the v2 screenshots whose name matches this regex"
         type: string
         default: ""
 
@@ -43,22 +35,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Decides which heavy jobs run. Screenshots, iPhone Duo and perf are opt-in:
-  # a PR label (`screenshots`, `perf`), a manual run's checkboxes, or a push to
-  # main whose head commit message says `[screenshots]` / `[perf]` and that
-  # changes something on screen. Feature-branch pushes never run them.
+  # Decides whether the perf job runs. It is opt-in: the `perf` PR label, a
+  # manual run's checkbox, a push to main whose head commit message says
+  # `[perf]` and that changes something on screen, or a feature-branch push
+  # whose head commit says `[shots]` (v2 screenshots as a perf artifact).
+  # Screenshots are taken on the Mac now; the `screenshots` branch is gone.
   plan:
     name: Plan
     runs-on: ubuntu-latest
     outputs:
-      screenshots: ${{ steps.plan.outputs.screenshots }}
-      duo: ${{ steps.plan.outputs.duo }}
       perf: ${{ steps.plan.outputs.perf }}
       scope: ${{ steps.plan.outputs.scope }}
       only: ${{ steps.plan.outputs.only }}
     steps:
-      # Shallow: a full clone drags in the screenshots branch's PNG history.
-      # A diff needs only the two trees, so the push case fetches `before`.
+      # Shallow: a diff needs only the two trees, so the push case fetches `before`.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - id: plan
         env:
@@ -66,31 +56,23 @@ jobs:
           REF: ${{ github.ref }}
           BEFORE: ${{ github.event.before }}
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-          IN_SHOTS: ${{ inputs.screenshots }}
           IN_PERF: ${{ inputs.perf }}
-          IN_ONLY: ${{ inputs.shots_only }}
           IN_SCOPE: ${{ inputs.perf_scope }}
-          IN_DUO: ${{ inputs.duo_only }}
           MSG: ${{ github.event.head_commit.message }}
         run: |
-          shots=false; duo=false; perf=false; scope=; only=
+          perf=false; scope=; only=
           has() { echo "$LABELS" | grep -q "\"$1\""; }
           case "$EVENT" in
             pull_request)
-              has screenshots && { shots=true; duo=true; }
               has perf && perf=true ;;
             workflow_dispatch)
-              [ "$IN_SHOTS" = true ] && { shots=true; duo=true; }
-              [ -n "$IN_ONLY" ] && [ "$IN_SCOPE" != v2shots ] && { shots=true; duo=false; }
-              [ "$IN_PERF" = true ] && perf=true
-              [ -n "$IN_DUO" ] && { shots=false; duo=true; perf=false; } ;;
+              [ "$IN_PERF" = true ] && perf=true ;;
             push)
               if [ "$REF" = refs/heads/main ] || [[ "$REF" == refs/tags/v* ]]; then
                 if [ -z "$BEFORE" ] || [ "$BEFORE" = 0000000000000000000000000000000000000000 ]; then ui=1
                 elif ! git fetch -q --depth=1 origin "$BEFORE"; then ui=1
                 else ui=$(git diff --name-only "$BEFORE" HEAD | grep -cE '^(App|Widgets|Shared|NotificationService)/|^project\.yml$|^scripts/(mock_server\.py|.*shot.*)' || true); fi
                 if [ "${ui:-0}" -gt 0 ]; then
-                  case "$MSG" in *"[screenshots]"*) shots=true ;; esac
                   case "$MSG" in *"[perf]"*) perf=true ;; esac
                 fi
               elif [[ "$MSG" == *"[shots"* ]]; then
@@ -103,13 +85,11 @@ jobs:
                 only=$(printf '%s' "$MSG" | sed -n 's/.*\[shots:\([^]]*\)\].*/\1/p' | head -1)
               fi ;;
           esac
-          echo "screenshots=$shots duo=$duo perf=$perf scope=$scope only=$only" | tee -a "$GITHUB_STEP_SUMMARY"
-          { echo "screenshots=$shots"; echo "duo=$duo"; echo "perf=$perf"; echo "scope=$scope"; echo "only=$only"; } >> "$GITHUB_OUTPUT"
+          echo "perf=$perf scope=$scope only=$only" | tee -a "$GITHUB_STEP_SUMMARY"
+          { echo "perf=$perf"; echo "scope=$scope"; echo "only=$only"; } >> "$GITHUB_OUTPUT"
 
   test:
     name: FusionhaKit tests
-    # A quick Duo check (duo_only) skips the tests and the IPA.
-    if: inputs.duo_only == ''
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -170,7 +150,7 @@ jobs:
   # backstop); it publishes only for a commit pushed to main without one.
   number:
     name: Claim build number
-    if: inputs.duo_only == '' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -201,7 +181,7 @@ jobs:
     name: ${{ matrix.scheme == 'Fusionha' && 'Build unsigned IPA' || matrix.scheme }}
     needs: number
     # `number` is skipped off main; a skipped need would skip this job too.
-    if: ${{ !cancelled() && inputs.duo_only == '' && needs.number.result != 'failure' }}
+    if: ${{ !cancelled() && needs.number.result != 'failure' }}
     runs-on: xcode-27
     permissions:
       contents: read
@@ -275,7 +255,7 @@ jobs:
     # the job's 30 minutes (builds 1235, 1239, 1240), while on the Mac they
     # take ~3 min, so scripts/local_release.sh runs them before every release
     # (owner, 2026-11-18).
-    if: inputs.duo_only == '' && github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: xcode-27
     timeout-minutes: 25
     permissions:
@@ -384,543 +364,6 @@ jobs:
         run: |
           echo "::error::The build produced no Fusionha.ipa; nothing was released."
           exit 1
-
-  # Screenshots of every screen from the simulator, against a mock server that
-  # serves a demo library (scripts/mock_server.py). Published to the
-  # `screenshots` branch under the PR number (or `main`) so changes can be
-  # compared with the web app.
-  screenshots:
-    name: Simulator screenshots
-    # Heavy (about an hour): only when the plan job asks for it.
-    needs: plan
-    if: needs.plan.outputs.screenshots == 'true'
-    runs-on: xcode-27
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-
-      # iPhone Duo needs apps built with Xcode 27.1 or later (older builds run
-      # letterboxed on its inner display). GitHub ships it on the `xcode-27` image.
-      - name: Select Xcode 27.1
-        run: |
-          sudo xcode-select -s /Applications/Xcode_27.1.app
-          xcodebuild -version
-
-      - name: Generate Xcode project
-        run: |
-          brew install xcodegen
-          xcodegen generate
-
-      - name: Build for the simulator (with the deep-link prompt helper)
-        run: |
-          set -o pipefail
-          xcodebuild \
-            -project Fusionha.xcodeproj \
-            -scheme Fusionha \
-            -configuration Debug \
-            -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
-            build-for-testing
-
-      - name: Take screenshots
-        env:
-          ONLY: ${{ inputs.shots_only }}
-        run: |
-          python3 scripts/mock_server.py 8765 &
-          UDID=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          devices = [d for rt, ds in sorted(json.load(sys.stdin)["devices"].items(), reverse=True) if "iOS-27" in rt for d in ds]
-          pick = next((d for d in devices if d["name"] in ("iPhone 18 Pro", "iPhone 17 Pro")), None) or next(d for d in devices if d["name"].startswith("iPhone") and "Duo" not in d["name"])
-          print(pick["udid"])')
-          echo "Using simulator $UDID"
-          xcrun simctl boot "$UDID"
-          xcrun simctl bootstatus "$UDID" -b
-          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3
-          xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Fusionha.app
-          mkdir -p shots
-          shoot() {
-            name=$1; shift
-            if [ -n "${ONLY:-}" ] && ! echo "$name" | grep -qE "$ONLY"; then return 0; fi
-            env "$@" xcrun simctl launch --terminate-running-process "$UDID" org.elabx.fusionha > /dev/null
-            sleep 9
-            xcrun simctl io "$UDID" screenshot "shots/$name.png" > /dev/null
-          }
-          S=http://127.0.0.1:8765
-          # The app palettes (Settings › Appearance) on the main screens.
-          for P in graphite oled noir aurora frost eclipse monochrome daylight; do
-            PAL=SIMCTL_CHILD_FUSIONHA_SCREENSHOT_PALETTE=$P
-            shoot palette-$P-library SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=library $PAL
-            shoot palette-$P-activity SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=activity $PAL
-            shoot palette-$P-detail SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=8 $PAL
-          done
-          # Settings › Appearance › "iPhone Duo, open" (the Spread switch, S1).
-          shoot duo-harness-settings-appearance SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SETTINGS=appearance "SIMCTL_CHILD_FUSIONHA_SCREENSHOT_APPEARANCE_SCROLL=iPhone Duo, open"
-          # The downloads bar (tab-bar accessory): needs you (the mock queue leads
-          # with a held download), downloading, and the "Imported" moment.
-          for P in aurora daylight monochrome; do
-            B="SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_PALETTE=$P"
-            shoot bar-$P-needs-you $B SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=discover
-            shoot bar-$P-downloading $B SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=library SIMCTL_CHILD_FUSIONHA_SCREENSHOT_BAR=downloading
-            shoot bar-$P-done $B SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=calendar SIMCTL_CHILD_FUSIONHA_SCREENSHOT_BAR=done
-          done
-          # Manual import's bulk bar over a held pack (E02, E04, E06, E07 ticked).
-          for P in aurora daylight monochrome; do
-            shoot manual-import-bulk-$P SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_PALETTE=$P \
-              SIMCTL_CHILD_FUSIONHA_SCREENSHOT_RESCUE=77 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_MI_SELECT=2,4,6,7
-          done
-          # Held downloads and Manual Import: the held card with "Why it's held" open,
-          # Manual Import over the held pack with nothing ticked, a held row's
-          # decision (Which file stays? + Import as) and a kept row's picker.
-          for P in aurora daylight; do
-            B="SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_PALETTE=$P"
-            R="SIMCTL_CHILD_FUSIONHA_SCREENSHOT_RESCUE=77 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_MI_SELECT=0"
-            shoot held-$P-activity-why $B SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=activity SIMCTL_CHILD_FUSIONHA_SCREENSHOT_HELD_WHY=1 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_QUEUE_SCROLL=103
-            shoot manual-import-none-$P $B $R
-            shoot manual-import-row-held-$P $B $R SIMCTL_CHILD_FUSIONHA_SCREENSHOT_MI_OPEN=2
-            shoot manual-import-row-stays-$P $B $R SIMCTL_CHILD_FUSIONHA_SCREENSHOT_MI_OPEN=3
-            # The held card itself, and the queue after a decide (the mock drops
-            # the held download; the toast is the closing one's words).
-            shoot held-$P-card $B SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=activity SIMCTL_CHILD_FUSIONHA_SCREENSHOT_QUEUE_SCROLL=103
-            curl -s -X POST "$S/__mock/held?on=0" > /dev/null
-            shoot held-$P-after $B SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=activity "SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TOAST=Imported 1 · 1 download finished"
-            curl -s -X POST "$S/__mock/held?on=1" > /dev/null
-            # Menus no launch flag opens (UITests/HeldFlowOpener): the downloads
-            # bar's menu, Manual Import's Decide menu and its Keep current
-            # submenu, and a bulk Import answered.
-            E="FUSIONHA_SCREENSHOT_SERVER=$S;FUSIONHA_SCREENSHOT_PALETTE=$P"
-            MIE="$E;FUSIONHA_SCREENSHOT_RESCUE=77;FUSIONHA_SCREENSHOT_MI_SELECT=2,4,6,7"
-            scripts/held_flow_shot.sh "$UDID" shots held-$P-bar-menu "$E;FUSIONHA_SCREENSHOT_TAB=discover" press-bar "Review in Manual Import"
-            scripts/held_flow_shot.sh "$UDID" shots manual-import-decide-menu-$P "$MIE" "tapid:mi.bulk.decide" "Keep current"
-            scripts/held_flow_shot.sh "$UDID" shots manual-import-keep-menu-$P "$MIE" "tapid:mi.bulk.decide;tap:Keep current" ""
-            scripts/held_flow_shot.sh "$UDID" shots manual-import-imported-$P "$MIE;FUSIONHA_SCREENSHOT_MI_TOAST_HOLD=1" "tapid:mi.bulk.import;wait:3" ""
-          done
-          # A filtered run (shots_only) stops here: the rest are the full set and its checks.
-          if [ -n "${ONLY:-}" ]; then ls -l shots; exit 0; fi
-          shoot 01-login SIMCTL_CHILD_FUSIONHA_SCREENSHOT_LOGIN=
-          shoot 02-login-methods SIMCTL_CHILD_FUSIONHA_SCREENSHOT_LOGIN=$S
-          shoot 03-login-form SIMCTL_CHILD_FUSIONHA_SCREENSHOT_LOGIN=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_METHOD=fusionha
-          shoot 04-library SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=library
-          shoot 05-discover SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=discover
-          shoot 06-calendar SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=calendar
-          shoot 07-activity SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=activity
-          shoot 08-wanted SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=wanted
-          shoot 09-detail SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=8
-          shoot 10-add SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD=1
-          shoot 11-search SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SEARCH=ma
-          shoot activity-history SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=activity SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ACTIVITY_TAB=history
-          shoot activity-blocklist SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=activity SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ACTIVITY_TAB=blocklist
-          shoot activity-tasks SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=activity SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ACTIVITY_TAB=tasks
-          shoot activity-audit SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=activity SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ACTIVITY_TAB=audit
-          shoot activity-indexers SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=activity SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ACTIVITY_TAB=indexers
-          shoot wanted-cutoff SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=wanted SIMCTL_CHILD_FUSIONHA_SCREENSHOT_WANTED_TAB=cutoff
-          shoot wanted-4k SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=wanted SIMCTL_CHILD_FUSIONHA_SCREENSHOT_WANTED_TAB=4k
-          shoot settings-1-list SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SETTINGS=list
-          shoot settings-2-general SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SETTINGS=general
-          shoot settings-3-metadata SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SETTINGS=metadata
-          shoot settings-3b-metadata-provider SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SETTINGS=metadata "SIMCTL_CHILD_FUSIONHA_SCREENSHOT_METADATA_SCROLL=Default provider"
-          shoot settings-4-editions SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SETTINGS=versions
-          shoot settings-5-releasefilters SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SETTINGS=releasefilters
-          shoot settings-6-security SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SETTINGS=security
-          shoot settings-7-notifications SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SETTINGS=notifications SIMCTL_CHILD_FUSIONHA_SCREENSHOT_PUSH_TOKEN=ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
-          python3 scripts/mock_server.py 8766 requestor &
-          R=http://127.0.0.1:8766
-          D="SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=discover"
-          shoot discover-01-trailers $D SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DISCOVER_SCROLL=trailers
-          shoot discover-02-collections $D SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DISCOVER_SCROLL=collections
-          shoot discover-03-filters $D SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DISCOVER_SCROLL=filters
-          shoot discover-04-all $D SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DISCOVER_KIND=all
-          shoot discover-05-requests $D SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DISCOVER_TAB=requests
-          shoot discover-06-issues $D SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DISCOVER_TAB=issues
-          shoot discover-07-preview $D SIMCTL_CHILD_FUSIONHA_SCREENSHOT_PREVIEW=movie/438631
-          shoot discover-08-preview-series $D SIMCTL_CHILD_FUSIONHA_SCREENSHOT_PREVIEW=series/63639
-          shoot discover-09-request $D SIMCTL_CHILD_FUSIONHA_SCREENSHOT_REQUEST=series/63639/The_Expanse
-          shoot discover-13-open-in-library $D SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DISCOVER_OPEN=603
-          # "Add as": the Hybrid ring mark on the trigger, then the open list (Default / TMDB / TVDB / Hybrid).
-          shoot discover-14-add-as-hybrid $D SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DISCOVER_ADDAS=hybrid
-          shoot discover-15-add-as-menu $D SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DISCOVER_ADDAS=hybrid SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DISCOVER_ADDAS_OPEN=1
-          shoot discover-10-requestor SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$R
-          shoot discover-11-my-requests SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$R SIMCTL_CHILD_FUSIONHA_SCREENSHOT_REQUESTOR_TAB=requests
-          shoot discover-12-you SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$R SIMCTL_CHILD_FUSIONHA_SCREENSHOT_REQUESTOR_TAB=you
-          shoot calendar-week SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=calendar SIMCTL_CHILD_FUSIONHA_SCREENSHOT_CALENDAR_VIEW=week
-          shoot calendar-forecast SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=calendar SIMCTL_CHILD_FUSIONHA_SCREENSHOT_CALENDAR_VIEW=forecast
-          shoot calendar-day SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=calendar SIMCTL_CHILD_FUSIONHA_SCREENSHOT_CALENDAR_VIEW=day
-          shoot calendar-agenda SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=calendar SIMCTL_CHILD_FUSIONHA_SCREENSHOT_CALENDAR_VIEW=agenda
-          shoot account SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ACCOUNT=1
-          shoot account-methods SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ACCOUNT=methods
-          shoot detail-01-series-version-open SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=8 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SCOPE=HD-1080p SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SCROLL=editions
-          shoot detail-02-series-all SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=8 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SCOPE=all SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SCROLL=editions
-          shoot detail-03-seasons SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=8 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SCROLL=tabs
-          shoot detail-04-files SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=8 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_TAB=files SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SCROLL=tabs
-          shoot detail-05-history SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=8 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_TAB=history SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SCROLL=tabs
-          shoot detail-06-searches SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=8 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_TAB=searches SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SCROLL=tabs
-          shoot detail-07-movie-hero SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=1
-          shoot detail-08-movie-all SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=1 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SCOPE=all SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SCROLL=editions
-          shoot detail-09-movie-4k SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=1 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SCOPE=UHD-2160p SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SCROLL=editions
-          shoot detail-10-movie-versions-tab SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=1 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SCROLL=tabs
-          shoot detail-11-versions-panel SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=9 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SCOPE=all SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SCROLL=editions
-          shoot detail-12-interactive SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=8 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SHEET=search
-          shoot detail-13-edit SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=8 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SHEET=edit
-          shoot detail-14-add-version SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=1 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SHEET=add
-          shoot detail-15-delete SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=1 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SHEET=delete
-          shoot detail-16-version-open-std SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=9 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SCOPE=HD-1080p SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SCROLL=editions
-          shoot detail-17-compare-seasons SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=9 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_COMPARE=1 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SCROLL=editions
-          shoot detail-18-version-open-bw SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=9 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SCOPE='{"tier":"HD-1080p","version":"Black & White"}' SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SCROLL=editions
-          # Item actions rail (HeroActionRail): movie, series with a non-Standard edition, and its sheets.
-          shoot detail-19-movie-actions SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=1 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SCROLL=actions
-          shoot detail-20-series-actions SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=9 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SCROLL=actions
-          shoot detail-21-rename SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=1 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SHEET=rename
-          shoot detail-22-aliases SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=9 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SHEET=aliases
-          shoot detail-23-numbering SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=9 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SHEET=numbering
-          shoot detail-24-issue SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=9 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SHEET=issue
-          xcrun simctl terminate "$UDID" org.elabx.fusionha 2> /dev/null || true
-          scripts/detail_menu_shot.sh "$UDID" "$S" shots detail-25-refresh-menu 1
-          shoot library-shell-list SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=library SIMCTL_CHILD_FUSIONHA_SCREENSHOT_LIST=1
-          shoot library-shell-select SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=library SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SELECT=1
-          shoot library-shell-toast SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=library SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TOAST=Monitoring\ Dune
-          shoot library-shell-omni SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=calendar SIMCTL_CHILD_FUSIONHA_SCREENSHOT_OMNI=ma
-          shoot library-shell-add-step1 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD=1
-          shoot library-shell-add-step2 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD=1 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_PICK=1396
-          shoot library-shell-add-step2-movie SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD=1 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_PICK=27205
-          shoot library-shell-login-demo SIMCTL_CHILD_FUSIONHA_SCREENSHOT_LOGIN=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_METHOD=demo
-          shoot settings-fetching-1-indexers SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SETTINGS=indexers
-          shoot settings-fetching-2-instances SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SETTINGS=instances
-          shoot settings-fetching-3-system SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SETTINGS=system
-          # Home-screen widgets (small ×2, medium, large) hosted in the app.
-          for w in downloads downloads-active upnext recent; do
-            shoot widgets-$w SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_WIDGETS=$w
-          done
-          # The paged Downloads widget: each view at medium and large.
-          for p in downloading upnext recent library indexers wanted requests; do
-            shoot widget-page-$p SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_WIDGET_PAGE=$p
-          done
-          # Smart Stack widgets (one view each): small (and its other state),
-          # medium and large, dark and in the tinted approximation.
-          for k in downloading upnext recent library indexers requests; do
-            shoot widget-stack-$k SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_STACK=$k
-            shoot widget-stack-$k-accented SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_STACK=$k SIMCTL_CHILD_FUSIONHA_SCREENSHOT_WIDGET_ACCENTED=1
-          done
-          # The paged Downloads widget, tinted: small, and each view at medium and large.
-          shoot widgets-downloads-active-accented SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_WIDGETS=downloads-active SIMCTL_CHILD_FUSIONHA_SCREENSHOT_WIDGET_ACCENTED=1
-          for p in downloading upnext recent indexers wanted requests; do
-            shoot widget-page-$p-accented SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_WIDGET_PAGE=$p SIMCTL_CHILD_FUSIONHA_SCREENSHOT_WIDGET_ACCENTED=1
-          done
-          # Accented (tinted Home Screen) layout, approximated in the app, and a
-          # page whose reload timed out (retry line + diagnostic).
-          shoot widgets-recent-accented SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_WIDGETS=recent SIMCTL_CHILD_FUSIONHA_SCREENSHOT_WIDGET_ACCENTED=1
-          shoot widget-page-library-accented SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_WIDGET_PAGE=library SIMCTL_CHILD_FUSIONHA_SCREENSHOT_WIDGET_ACCENTED=1
-          shoot widget-page-library-failed SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_WIDGET_PAGE=library SIMCTL_CHILD_FUSIONHA_SCREENSHOT_WIDGET_FAIL=1
-          # Avatar menu › Widget diagnostics, over a sample run journal (read back from the keychain).
-          shoot widget-diagnostics SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=library SIMCTL_CHILD_FUSIONHA_SCREENSHOT_WIDGET_DIAG=sample
-          # Widget deep links, as a widget tap delivers them: cold (the link
-          # launches the app) and warm (the app is up, even under a sheet).
-          # The app's DEBUG probe logs each step to Caches/deeplink-log.txt.
-          scripts/deeplink_check.sh "$UDID" "$S" shots
-          for bg in flow web hub orbits grid aurora gradient; do
-            shoot login-bg-$bg SIMCTL_CHILD_FUSIONHA_SCREENSHOT_LOGIN=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_LOGIN_BACKGROUND=$bg
-          done
-          shoot login-split-flow SIMCTL_CHILD_FUSIONHA_SCREENSHOT_LOGIN=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_LOGIN_BACKGROUND=flow SIMCTL_CHILD_FUSIONHA_SCREENSHOT_LOGIN_LAYOUT=split
-          shoot login-appearance-1 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SETTINGS=appearance SIMCTL_CHILD_FUSIONHA_SCREENSHOT_APPEARANCE_TAB=login
-          shoot login-appearance-2-backgrounds SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SETTINGS=appearance SIMCTL_CHILD_FUSIONHA_SCREENSHOT_APPEARANCE_TAB=login "SIMCTL_CHILD_FUSIONHA_SCREENSHOT_APPEARANCE_SCROLL=Login background"
-          # Add title v2: configure step (hero, versions, monitoring, 4K, grab timeline, TVDB-only, details push).
-          A="SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD=1"
-          ST="SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_PICK=66732 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_KIND=series"
-          shoot add-01-series-hero $A $ST
-          shoot add-02-series-details $A $ST SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_SCROLL=details
-          shoot add-03-series-versions $A $ST SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_SCROLL=versions
-          shoot add-04-series-monitor $A $ST SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_SCROLL=monitor
-          shoot add-05-series-split-4k $A $ST SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_SPLIT=1 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_SCROLL=monitor
-          shoot add-06-4k-check $A $ST SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_4K=1 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_SCROLL=versions
-          shoot add-07-movie-upcoming $A SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_PICK=1170608 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_KIND=movie
-          shoot add-08-movie-timeline $A SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_PICK=1170608 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_KIND=movie SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_SCROLL=monitor
-          shoot add-09-movie-released $A SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_PICK=438631 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_KIND=movie SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_SCROLL=versions
-          shoot add-10-tvdb-only $A SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_TVDB=81196 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_SCROLL=details
-          shoot add-11-anime-monitor $A SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_PICK=1429 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_KIND=series SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_SCROLL=monitor
-          shoot add-12-view-details $A SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_PICK=63639 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_KIND=series SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ADD_DETAILS=1
-          # App shell (0.4.140): the A–Z scroll thumb, setup progress, the poster
-          # long-press sheet and the Living-logo sign-in, against a bigger library.
-          python3 scripts/mock_server.py 8767 shell &
-          sleep 2
-          H=http://127.0.0.1:8767
-          L="SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$H SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=library"
-          # Warm-up launch: the first launch against a fresh mock is still loading at 9s.
-          shoot shell-00-warmup $L && rm -f shots/shell-00-warmup.png
-          shoot shell-01-library-setup-pill $L
-          shoot shell-02-scroll-thumb $L SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SCRUB=thumb
-          shoot shell-03-scrubbing $L SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SCRUB=S
-          # A–Z scrub sweep: far jumps back and forth through the real drag path;
-          # frames grabbed mid-sweep must never be light (the old white flash).
-          # Then the finger lifts and the page scrolls normally under a main-thread
-          # watchdog (App/Debug/HangWatchdog.swift): any stall over 1s, a main
-          # thread that stays busy once the page is idle, or a check that never
-          # finishes fails the job (the post-scrub freeze of build 1.1.150).
-          mkdir -p sweep
-          env $L SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SCRUB=sweep xcrun simctl launch --terminate-running-process \
-            --stderr="$PWD/sweep/app.log" "$UDID" org.elabx.fusionha > /dev/null
-          for i in $(seq 1 40); do grep -q "SCRUB-CHECK sweep" sweep/app.log 2>/dev/null && break; sleep 1; done
-          sleep 2
-          for i in $(seq -w 1 16); do
-            xcrun simctl io "$UDID" screenshot "sweep/shell-03-sweep-$i.png" > /dev/null
-            sips -Z 400 -s format bmp "sweep/shell-03-sweep-$i.png" --out "sweep/shell-03-sweep-$i.bmp" > /dev/null
-          done
-          for i in $(seq 1 60); do grep -q "SCRUB-CHECK scroll" sweep/app.log 2>/dev/null && break; sleep 1; done
-          sleep 1
-          for i in 1 2 3 4; do
-            xcrun simctl io "$UDID" screenshot "sweep/shell-03-drift-$i.png" > /dev/null
-            sips -Z 400 -s format bmp "sweep/shell-03-drift-$i.png" --out "sweep/shell-03-drift-$i.bmp" > /dev/null
-            sleep 0.7
-          done
-          for i in $(seq 1 90); do grep -q "SCRUB-CHECK DONE" sweep/app.log 2>/dev/null && break; sleep 1; done
-          cp sweep/shell-03-sweep-*.png sweep/shell-03-drift-*.png shots/
-          sweep_failed=""
-          python3 scripts/frame_check.py sweep/*.bmp > sweep/check.md || sweep_failed=1
-          cat sweep/check.md | tee -a "$GITHUB_STEP_SUMMARY"
-          hang_failed=""
-          { echo; echo '### A–Z scrub hang check'; echo '```'; grep -E "SCRUB-CHECK|HANG" sweep/app.log | xcrun swift-demangle --simplified | cut -c1-220 || echo "(no output)"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
-          grep -q "^HANG" sweep/app.log && hang_failed="the idle main thread stayed busy (see the HANG lines)"
-          grep -q "^HANG main thread has not answered" sweep/app.log && hang_failed="the main thread stalled over 1s (see the HANG lines)"
-          grep -q "SCRUB-CHECK DONE" sweep/app.log || hang_failed="the scrub + scroll check never finished (app hung or crashed)"
-          # Silhouette: one far jump, captured in-app two frames after it lands. It must
-          # already show the grid (card frames, titles, HD/4K chips on dark poster frames).
-          env $L SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SCRUB=jump xcrun simctl launch --terminate-running-process \
-            --stderr="$PWD/sweep/jump.log" "$UDID" org.elabx.fusionha > /dev/null
-          for i in $(seq 1 40); do grep -q "SCRUB-CHECK DONE" sweep/jump.log 2>/dev/null && break; sleep 1; done
-          silhouette_failed=""
-          for n in 0 1; do
-            src=$(grep "SCRUB-CHECK snapshot silhouette-$n " sweep/jump.log | sed 's/^SCRUB-CHECK snapshot silhouette-[0-9] //')
-            if [ -n "$src" ] && [ -f "$src" ]; then
-              cp "$src" "shots/shell-03-jump-silhouette-$n.png"
-              sips -Z 400 -s format bmp "$src" --out "sweep/jump-silhouette-$n.bmp" > /dev/null
-            else
-              silhouette_failed="no in-app capture for silhouette-$n"
-            fi
-          done
-          { echo; echo '### A–Z jump silhouette'; grep "SCRUB-CHECK" sweep/jump.log || true; } | tee -a "$GITHUB_STEP_SUMMARY"
-          if [ -z "$silhouette_failed" ]; then
-            python3 scripts/frame_check.py --strict sweep/jump-silhouette-0.bmp > sweep/jump.md || silhouette_failed="the frame right after the jump is blank or light"
-            cat sweep/jump.md | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
-          # The watchdog must catch a planted 2.5s main-thread stall, or the check above proves nothing.
-          env $L SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SCRUB=hang-selftest xcrun simctl launch --terminate-running-process \
-            --stderr="$PWD/sweep/selftest.log" "$UDID" org.elabx.fusionha > /dev/null
-          for i in $(seq 1 40); do grep -q "SCRUB-CHECK DONE" sweep/selftest.log 2>/dev/null && break; sleep 1; done
-          { echo '```'; grep -E "SCRUB-CHECK|HANG" sweep/selftest.log || echo "(no output)"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
-          grep -q "^HANG main thread has not answered" sweep/selftest.log || hang_failed="the watchdog missed the planted stall in its self-test"
-          shoot shell-04-setup-steps $L SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SETUP=steps
-          shoot shell-05-setup-result $L SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SETUP=result
-          shoot shell-06-setup-multi $L SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SETUP=multi
-          shoot shell-07-poster-sheet SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=library SIMCTL_CHILD_FUSIONHA_SCREENSHOT_POSTER_SHEET=9
-          shoot shell-08-poster-seasons SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=library SIMCTL_CHILD_FUSIONHA_SCREENSHOT_POSTER_SHEET=9 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_POSTER_PAGE=seasons
-          shoot shell-09-poster-versions SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$S SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=library SIMCTL_CHILD_FUSIONHA_SCREENSHOT_POSTER_SHEET=1 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_POSTER_PAGE=versions
-          shoot shell-10-login-living SIMCTL_CHILD_FUSIONHA_SCREENSHOT_LOGIN=$H
-          shoot shell-11-login-living-form SIMCTL_CHILD_FUSIONHA_SCREENSHOT_LOGIN=$H SIMCTL_CHILD_FUSIONHA_SCREENSHOT_METHOD=fusionha
-          shoot shell-12-settings-living SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$H SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SETTINGS=appearance SIMCTL_CHILD_FUSIONHA_SCREENSHOT_APPEARANCE_TAB=login "SIMCTL_CHILD_FUSIONHA_SCREENSHOT_APPEARANCE_SCROLL=Media morphs on the sign-in page"
-          shoot shell-13-discover SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$H SIMCTL_CHILD_FUSIONHA_SCREENSHOT_TAB=discover SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DISCOVER_KIND=all
-          shoot shell-14-stats $L SIMCTL_CHILD_FUSIONHA_SCREENSHOT_STATS=1
-          shoot shell-15-stats-attention $L SIMCTL_CHILD_FUSIONHA_SCREENSHOT_STATS=attention
-          # Title page mid-setup: the step strip under the hero and "Waiting for seasons from TVDB…".
-          shoot shell-16-detail-setup-strip SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$H SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=103
-          shoot shell-17-detail-seasons-waiting SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=$H SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=103 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SCROLL=tabs
-          ls -l shots
-          if [ -n "$sweep_failed" ]; then echo "::error::The A–Z scrub sweep painted a light frame (scripts/frame_check.py)"; exit 1; fi
-          if [ -n "$silhouette_failed" ]; then echo "::error::A–Z jump silhouette: $silhouette_failed"; exit 1; fi
-          if [ -n "$hang_failed" ]; then echo "::error::A–Z scrub hang check: $hang_failed"; exit 1; fi
-
-      # Interactive (Manual) search results: The Matrix's HD edition against the
-      # mock's 34-release list (mixed qualities, rejections, blocklisted rows,
-      # torrent + usenet), then the rejected rows, the 4K tab, a grab, the
-      # loading banner and the no-match state.
-      - name: Interactive search screenshots
-        if: inputs.shots_only == ''
-        run: |
-          python3 scripts/mock_server.py 8766 &
-          sleep 2
-          UDID=$(xcrun simctl list devices booted -j | python3 -c '
-          import json, sys
-          print(next(d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds))')
-          shoot() {
-            name=$1; shift
-            env "$@" xcrun simctl launch --terminate-running-process "$UDID" org.elabx.fusionha > /dev/null
-            sleep 10
-            xcrun simctl io "$UDID" screenshot "shots/$name.png" > /dev/null
-          }
-          I="SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SERVER=http://127.0.0.1:8766 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_ITEM=1 SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SCOPE=HD-1080p SIMCTL_CHILD_FUSIONHA_SCREENSHOT_DETAIL_SHEET=search"
-          shoot search-1-results $I
-          shoot search-2-rejected $I SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SEARCH_VIEW=rejected
-          shoot search-3-4k $I SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SEARCH_VIEW=4k
-          shoot search-4-grabbed $I SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SEARCH_VIEW=grabbed
-          shoot search-5-loading $I SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SEARCH_VIEW=loading
-          shoot search-6-nomatch $I SIMCTL_CHILD_FUSIONHA_SCREENSHOT_SEARCH_VIEW=nomatch
-          ls -l shots/search-*
-
-      # iPhone Duo Spread through the DEBUG harness (App/Debug/DuoHarness.swift):
-      # the app in a Duo-sized frame with a fake fold on a 13-inch iPad, cropped
-      # to the frame. Honours shots_only (e.g. ^duo-harness).
-      - name: iPhone Duo harness screenshots
-        env:
-          ONLY: ${{ inputs.shots_only }}
-        run: |
-          python3 scripts/mock_server.py 8768 &
-          sleep 2
-          scripts/duo_harness_shots.sh build/Build/Products/Debug-iphonesimulator/Fusionha.app shots http://127.0.0.1:8768 "${ONLY:-}"
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: screenshots
-          path: shots
-          retention-days: 14
-
-      - name: Publish to the screenshots branch
-        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        env:
-          SHOTS_ONLY: ${{ inputs.shots_only }}
-        run: |
-          # pr-N for a PR, main for main and tags, branch-<name> for a manual run on
-          # a branch (so it never overwrites the main baseline).
-          if [ -n "${{ github.event.pull_request.number }}" ]; then DIR="pr-${{ github.event.pull_request.number }}"
-          elif [ "$GITHUB_REF" = refs/heads/main ] || [[ "$GITHUB_REF" == refs/tags/* ]]; then DIR=main
-          else DIR="branch-$(echo "$GITHUB_REF_NAME" | tr '/' '-' | tr -cd 'A-Za-z0-9._-')"; fi
-          # Keep the iPhone Duo job's $DIR/duo/ (published separately).
-          # A filtered run (shots_only) adds its shots without removing the rest.
-          if [ -n "$SHOTS_ONLY" ]; then scripts/publish_shots.sh shots "$DIR" --add
-          else scripts/publish_shots.sh shots "$DIR" --keep-subdirs; fi
-
-  # iPhone Duo: the main screens folded, unfolded and half open, in portrait
-  # and landscape, on an iPhone Duo simulator from Xcode 27.1. Poses are
-  # pressed in the Simulator's Device Hub (scripts/duo_pose.js) since simctl
-  # has no pose command. Published to the `screenshots` branch under
-  # <pr-N|main>/duo/.
-  # Best-effort: the simulator has taken the hosted runner down mid-capture, so
-  # it never fails the run, and it only runs where the shots are reviewed.
-  duo:
-    name: iPhone Duo screenshots
-    needs: plan
-    if: needs.plan.outputs.duo == 'true'
-    continue-on-error: true
-    runs-on: xcode-27
-    timeout-minutes: 120
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-
-      - name: Select Xcode 27.1
-        run: |
-          sudo xcode-select -s /Applications/Xcode_27.1.app
-          xcodebuild -version
-
-      - name: iPhone Duo SDK probe
-        if: inputs.duo_only == ''
-        continue-on-error: true
-        run: |
-          mkdir -p duo
-          exec > >(tee duo/probe.txt) 2>&1
-          SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
-          for f in $(find "$SDK/System/Library/Frameworks/SwiftUI.framework" "$SDK/System/Library/Frameworks/SwiftUICore.framework" -name '*.swiftinterface' 2>/dev/null | grep arm64-apple-ios-simulator); do
-            echo "== $f"
-            grep -n -E "reservedRegion|ReservedRegion|toolbarVerticalBehavior|ToolbarVerticalBehavior|toolbarVerticalEdge|onHingeChange|HingeState" "$f" | head -60
-            # The region type itself, for its members.
-            awk '/(struct|enum|class) (ReservedRegion|ReservedRegionKind|ReservedRegionOptions)[ <:{]/{p=1} p{print; n++} n>40{p=0; n=0}' "$f" | head -150
-          done
-          xcrun simctl list runtimes
-          xcrun simctl list devicetypes | grep -i -E "duo|iphone 1[89]"
-          echo "== Apps that can host the simulator UI"
-          find "$(dirname "$(dirname "$(xcode-select -p)")")" /Applications /System/Applications -maxdepth 5 -name "*.app" 2>/dev/null | grep -i -E "simulator|device ?hub" | head -20
-          echo "== simctl commands"
-          xcrun simctl help 2>&1 | sed -n '/Subcommands/,$p'
-          xcrun simctl help ui 2>&1 | head -40
-          echo "== pose / hinge symbols"
-          XC=$(dirname "$(dirname "$(xcode-select -p)")")
-          for b in "$XC/Contents/Applications/DeviceHub.app/Contents/MacOS/"* \
-                   /Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/CoreSimulator \
-                   "$XC"/Contents/Developer/Library/PrivateFrameworks/SimulatorKit.framework/Versions/A/SimulatorKit; do
-            [ -f "$b" ] || continue
-            echo "-- $b"
-            strings -a "$b" | grep -E -i "pose|hinge|posture|fold(ed)?State|bookMode|closedState|setAngle" | sort -u | head -80
-          done
-          ls "$XC/Contents/Applications/DeviceHub.app/Contents/Resources" 2>/dev/null | head -40
-          defaults read com.apple.DeviceHub 2>/dev/null | head -20 || true
-
-      - name: Generate Xcode project
-        run: |
-          brew install xcodegen
-          xcodegen generate
-
-      - name: Build for the simulator
-        run: |
-          set -o pipefail
-          xcodebuild \
-            -project Fusionha.xcodeproj \
-            -scheme Fusionha \
-            -configuration Debug \
-            -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
-            build
-
-      - name: Create the iPhone Duo simulator
-        timeout-minutes: 30
-        run: |
-          if ! xcrun simctl list runtimes | grep -q "iOS 27.1"; then
-            xcodebuild -downloadPlatform iOS -buildVersion 27.1 || xcodebuild -downloadPlatform iOS
-          fi
-          RUNTIME=$(xcrun simctl list runtimes -j | python3 -c '
-          import json, sys
-          rts = [r for r in json.load(sys.stdin)["runtimes"] if r["platform"] == "iOS" and r["isAvailable"]]
-          rts = [r for r in rts if tuple(map(int, r["version"].split(".")[:2])) >= (27, 1)] or rts
-          print(sorted(rts, key=lambda r: [int(x) for x in r["version"].split(".")])[-1]["identifier"])')
-          echo "Runtime $RUNTIME"
-          UDID=$(xcrun simctl create "iPhone Duo" com.apple.CoreSimulator.SimDeviceType.iPhone-Duo "$RUNTIME")
-          echo "UDID=$UDID" >> "$GITHUB_ENV"
-          xcrun simctl boot "$UDID"
-          xcrun simctl bootstatus "$UDID" -b
-          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 || true
-          xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Fusionha.app
-
-      - name: Take iPhone Duo screenshots
-        timeout-minutes: 75
-        env:
-          DUO_ONLY: ${{ inputs.duo_only }}
-        run: |
-          python3 scripts/mock_server.py 8765 &
-          sleep 2
-          mkdir -p duo/shots
-          cp duo/probe.txt duo/shots/ 2>/dev/null || true
-          if [ -n "${{ github.event.pull_request.number }}" ]; then DEST="pr-${{ github.event.pull_request.number }}/duo"
-          elif [ "$GITHUB_REF" = refs/heads/main ]; then DEST=main/duo
-          else DEST="branch-$(echo "$GITHUB_REF_NAME" | tr '/' '-' | tr -cd 'A-Za-z0-9._-')/duo"; fi
-          # A quick check (duo_only) keeps its shots in the run's artifact only:
-          # pushing to the screenshots branch costs it about 14 minutes.
-          if [ -z "$DUO_ONLY" ] && [ "${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}" = true ]; then
-            export DUO_PUBLISH="scripts/publish_shots.sh duo/shots $DEST"
-          fi
-          # Opening the Device Hub has twice taken the hosted runner down; off until poses work headless.
-          export DUO_UI=0
-          scripts/duo_shots.sh "$UDID" duo/shots || true
-          # A quick check (duo_only) stops at the matching folded shots.
-          [ -n "$DUO_ONLY" ] && exit 0
-          # Unfolded proxy: a regular-width iPad mini (labelled standin-*-not-real-unfold).
-          xcrun simctl shutdown "$UDID" || true
-          scripts/duo_proxy.sh build/Build/Products/Debug-iphonesimulator/Fusionha.app duo/shots || true
-          cat duo/shots/duo-poses.log || true
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: duo-screenshots
-          path: duo
-          retention-days: 14
-
-      - name: Publish to the screenshots branch
-        if: always() && inputs.duo_only == '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        run: |
-          mkdir -p duo/shots
-          cp duo/probe.txt duo/shots/ 2>/dev/null || true
-          scripts/publish_shots.sh duo/shots ${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || 'main' }}/duo
 
   # Drives the app through Activity (History at 1000+ events, Queue, Blocklist,
   # Tasks, Audit, Indexers) and Wanted against the mock server in volume mode,
