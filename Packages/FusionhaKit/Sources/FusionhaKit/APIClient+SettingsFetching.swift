@@ -160,8 +160,20 @@ extension APIClient {
     }
 
     /// Mints a personal token; `expiresAt` is an ISO-8601 instant or nil for "never".
-    public func mintApiToken(name: String, expiresAt: String?) async throws -> TokenMint {
-        try await sendJSON("POST", "/api/v1/tokens", ["name": .string(name), "expires_at": .optional(expiresAt)])
+    /// `mcpAllowed` is sent only when true, so servers without MCP never see it.
+    public func mintApiToken(name: String, expiresAt: String?, mcpAllowed: Bool = false) async throws -> TokenMint {
+        var body: [String: SettingsJSON] = ["name": .string(name), "expires_at": .optional(expiresAt)]
+        if mcpAllowed { body["mcp_allowed"] = true }
+        return try await sendJSON("POST", "/api/v1/tokens", .object(body))
+    }
+
+    /// Lets a token sign in to MCP, or stops it; returns the updated token.
+    public func setApiTokenMcp(id: Int, allowed: Bool) async throws -> ApiTokenInfo {
+        try await sendJSON("PATCH", "/api/v1/tokens/\(id)", ["mcp_allowed": .bool(allowed)])
+    }
+
+    public func mcpStatus() async throws -> McpStatus {
+        try await get("/api/v1/tokens/mcp-status")
     }
 
     public func revokeApiToken(id: Int) async throws {

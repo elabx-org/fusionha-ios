@@ -7,6 +7,8 @@ import FusionhaKit
 struct MintTokenSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    /// Nil when the server has no MCP: no "Allow MCP" switch.
+    let mcp: McpStatus?
     let onMinted: () async -> Void
     @State private var name = ""
     @State private var expires = false
@@ -15,6 +17,7 @@ struct MintTokenSheet: View {
     @State private var copied = false
     @State private var saving = false
     @State private var saveError: String?
+    @State private var mcpAllowed = false
 
     var body: some View {
         FetchFormSheet(title: "Mint API token",
@@ -46,6 +49,7 @@ struct MintTokenSheet: View {
                             .tint(Theme.indigo)
                     }
                 }
+                if let mcp { ApiTokenMcpMintSection(allowed: $mcpAllowed, serverOn: mcp.mcpEnabled) }
                 if let saveError {
                     Section { Label(saveError, systemImage: "xmark").font(.system(size: 12)).foregroundStyle(Theme.danger) }
                         .listRowBackground(Theme.card)
@@ -66,7 +70,8 @@ struct MintTokenSheet: View {
         saveError = nil
         Task {
             do {
-                minted = try await client.mintApiToken(name: name.trimmingCharacters(in: .whitespaces), expiresAt: expiresAt).token
+                minted = try await client.mintApiToken(name: name.trimmingCharacters(in: .whitespaces), expiresAt: expiresAt,
+                                                      mcpAllowed: mcp != nil && mcpAllowed).token
                 await onMinted()
             } catch { saveError = error.settingsMessage }
             saving = false

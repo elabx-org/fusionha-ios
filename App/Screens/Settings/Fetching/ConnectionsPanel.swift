@@ -21,6 +21,8 @@ struct ConnectionsPanel: View {
     @State private var adding = false
     @State private var toaster = FetchToaster()
     @State private var confirm: FetchConfirm?
+    /// Nil when the server has no MCP: no MCP controls at all.
+    @State private var mcp: McpStatus?
 
     private func can(_ permission: String) -> Bool {
         guard let me = model.me else { return true }
@@ -76,7 +78,7 @@ struct ConnectionsPanel: View {
             InstanceEditSheet(instance: nil, roots: roots, profiles: profiles) { await load() }
         }
         .sheet(isPresented: $minting) {
-            MintTokenSheet { await loadTokens() }
+            MintTokenSheet(mcp: mcp) { await loadTokens() }
         }
     }
 
@@ -94,6 +96,7 @@ struct ConnectionsPanel: View {
                             HStack(spacing: 6) {
                                 Text(token.name).font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.txt).lineLimit(1)
                                 if token.id == model.credentials?.tokenId { FetchPill(text: "This app", tone: .accent) }
+                                if let mcp, token.mcpAllowed == true { ApiTokenMcpPill(serverOn: mcp.mcpEnabled) }
                             }
                             (Text("\(token.tokenPrefix)…").font(.system(size: 12, design: .monospaced))
                                 + Text(" · \(token.lastUsedAt.map { "used \(FetchFormat.ago($0))" } ?? "never used")"))
@@ -103,7 +106,12 @@ struct ConnectionsPanel: View {
                                 .font(.system(size: 12)).foregroundStyle(Theme.mut)
                         }
                         Spacer(minLength: 0)
-                        FetchIconButton(systemName: "trash", label: "Revoke \(token.name)", danger: true) { askRevoke(token) }
+                        if let mcp {
+                            ApiTokenRowMenu(token: token, serverOn: mcp.mcpEnabled,
+                                            allowed: mcpBinding(token)) { askRevoke(token) }
+                        } else {
+                            FetchIconButton(systemName: "trash", label: "Revoke \(token.name)", danger: true) { askRevoke(token) }
+                        }
                     }
                     .fetchCard()
                     .fetchReveal(index)
@@ -140,6 +148,7 @@ struct ConnectionsPanel: View {
     private func loadTokens() async {
         guard let client = model.client, can("tokens.manage.self") else { return }
         tokens = (try? await client.apiTokens()) ?? tokens
+        mcp = try? await client.mcpStatus()
     }
 
     private func patch(_ instance: VirtualInstance, _ body: SettingsJSON, title: String) {
@@ -234,5 +243,19 @@ struct ConnectionsPanel: View {
                 } catch { toaster.error(error, title: "Could not revoke token") }
             }
         }
+    }
+
+    /// The menu's "Allow MCP" switch: reads the token, PATCHes on change and
+    /// takes the server's answer (a failure leaves the token as it was).
+    private func mcpBinding(_ token: ApiTokenInfo) -> Binding<Bool> {
+        Binding(get: { tokens.first { $0.id == token.id }?.mcpAllowed == true }, set: { allowed in
+            guard let client = model.client else { return }
+            Task {
+                do {
+                    let updated = try await client.setApiTokenMcp(id: token.id, allowed: allowed)
+                    if let i = tokens.firstIndex(where: { $0.id == token.id }) { tokens[i] = updated }
+                } catch { toaster.error(error, title: "Could not change MCP") }
+            }
+        })
     }
 }

@@ -169,6 +169,14 @@ public struct ApiTokenInfo: Decodable, Sendable, Identifiable, Hashable {
     public let lastUsedAt: String?
     public let expiresAt: String?
     public let createdAt: String?
+    /// May this token sign in to the server's MCP endpoint (fusionha MCP phase 1).
+    /// Nil from a server without MCP: the app then shows no MCP controls.
+    public let mcpAllowed: Bool?
+}
+
+/// `GET /api/v1/tokens/mcp-status`: whether MCP is switched on server-wide.
+public struct McpStatus: Decodable, Sendable, Hashable {
+    public let mcpEnabled: Bool
 }
 
 // MARK: Public access (demo mode)

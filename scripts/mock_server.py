@@ -568,9 +568,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(settings() if self.path.startswith("/api/v1/settings") else {})
 
     def do_PATCH(self):
-        self.send_json({})
-
-    def do_PATCH(self):
+        path = urlparse(self.path).path.rstrip("/")
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        if (m := re.fullmatch(r"/api/v1/tokens/(\d+)", path)) and "mcp_allowed" in body:
+            tokens = json.loads(rebased((MOCK / "api" / "tokens.json").read_text()))
+            token = next((t for t in tokens if t["id"] == int(m.group(1))), None)
+            if token is None:
+                return self.send_json({"detail": "Not Found"}, 404)
+            return self.send_json({**token, "mcp_allowed": bool(body["mcp_allowed"])})
         self.send_json({})
 
     def do_DELETE(self):
