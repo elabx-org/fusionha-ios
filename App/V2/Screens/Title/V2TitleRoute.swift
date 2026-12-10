@@ -81,6 +81,16 @@ private struct V2TitleDestinations: ViewModifier {
                 let route = V2TitleRoute.episode(season: target.seasonNumber, episodeId: target.episodeId)
                 if let stacks { stacks.push(route, on: store.itemId) } else { pushed = route }
             }
+            .task { await openSeasonForScreenshot() }
+    }
+
+    /// Screenshots (DEBUG): `FUSIONHA_SCREENSHOT_SEASON=<n>` opens that season's page.
+    private func openSeasonForScreenshot() async {
+        #if DEBUG
+        guard let n = ProcessInfo.processInfo.environment["FUSIONHA_SCREENSHOT_SEASON"].flatMap(Int.init) else { return }
+        try? await Task.sleep(for: .seconds(2))
+        if let stacks { stacks.push(.season(n), on: store.itemId) } else { pushed = .season(n) }
+        #endif
     }
 
     private func destination(_ route: V2TitleRoute) -> some View {

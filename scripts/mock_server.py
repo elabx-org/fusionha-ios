@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, urlparse
 import mock_activity
 import mock_big_library
 import mock_add
+import mock_cunk
 import mock_detail
 import mock_manual_import
 import mock_shell
@@ -484,6 +485,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(load(f"wanted_{state}.json"))
         if SHELL and path == f"/api/v1/library/{mock_shell.ACTIVE_SETUP_ID}":
             return self.send_json(mock_shell.setting_up_detail(json.loads((MOCK / "items" / "8.json").read_text())))
+        if path == f"/api/v1/library/{mock_cunk.CUNK_ID}":
+            return self.send_json(mock_cunk.detail(MOCK))
         if path.startswith("/api/v1/library/") and path.rsplit("/", 1)[-1].isdigit():
             item = MOCK / "items" / f"{path.rsplit('/', 1)[-1]}.json"
             return self.send_json(json.loads(item.read_text())) if item.exists() else self.send_json({"detail": "Not Found"}, 404)
