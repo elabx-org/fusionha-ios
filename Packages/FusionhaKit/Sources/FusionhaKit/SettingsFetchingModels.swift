@@ -108,8 +108,23 @@ public struct RootFolderInfo: Decodable, Sendable, Identifiable, Hashable {
     public let trackedEditions: Int?
     public let trackedSize: Int?
     public let defaultFor: [AddDefaultSlot]?
+    /// The filesystem the folder lives on (server 0.4.255+). Folders sharing one
+    /// share a disk; nil means unreachable or an older server: its own disk.
+    public let volumeId: String?
 
     public var online: Bool { accessible != false }
+
+    /// Free and total space counted once per disk, not once per folder.
+    public static func diskSpace(_ folders: [RootFolderInfo]) -> (free: Int, total: Int) {
+        var seen = Set<String>()
+        var free = 0, total = 0
+        for folder in folders {
+            if let volume = folder.volumeId, !seen.insert(volume).inserted { continue }
+            free += folder.freeSpace ?? 0
+            total += folder.totalSpace ?? 0
+        }
+        return (free, total)
+    }
     public var importMode: ImportMode { ImportMode(rawValue: defaultImportMode.uppercased()) ?? .hardlink }
 
     /// The tier a root holds, inferred from its path like the web (`/movies-4k` → 4K).

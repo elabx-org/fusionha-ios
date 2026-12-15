@@ -61,8 +61,7 @@ struct RootFoldersPanel: View {
     // MARK: Summary strip
 
     private var metrics: some View {
-        let total = folders.compactMap(\.totalSpace).reduce(0, +)
-        let free = folders.compactMap(\.freeSpace).reduce(0, +)
+        let (free, total) = RootFolderInfo.diskSpace(folders)
         let tracked = folders.compactMap(\.trackedEditions).reduce(0, +)
         let trackedBytes = folders.compactMap(\.trackedSize).reduce(0, +)
         let defaultsSet = folders.reduce(0) { $0 + ($1.defaultFor?.count ?? 0) }
