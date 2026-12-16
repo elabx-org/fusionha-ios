@@ -60,25 +60,24 @@ final class ManageEpisodesMonitorTests: XCTestCase {
     func testOtherVersionKeepsFilesDefaultsOff() throws {
         let (d, all, items) = try board(uhd: true, uhdFiles: true)
         let impact = ManageEpisodes.monitorImpact(detail: d, allRows: all, deleting: pick(items, [1]))
-        XCTAssertEqual(impact, ManageMonitorImpact(multiVersion: true, otherVersionIds: [2], defaultStop: false))
+        XCTAssertEqual(impact, ManageMonitorImpact(multiVersion: true, otherVersionIds: [2]))
     }
 
     func testOtherVersionWantedSlotDefaultsOff() throws {
         let (d, all, items) = try board(uhd: true, uhdFiles: false)
         let impact = ManageEpisodes.monitorImpact(detail: d, allRows: all, deleting: pick(items, [2]))
-        XCTAssertEqual(impact, ManageMonitorImpact(multiVersion: true, otherVersionIds: [2], defaultStop: false))
+        XCTAssertEqual(impact, ManageMonitorImpact(multiVersion: true, otherVersionIds: [2]))
     }
 
-    func testClearingEveryVersionDefaultsOn() throws {
+    func testClearingEveryVersionStillDefaultsOff() throws {
         let (d, all, items) = try board(uhd: true, uhdFiles: true)
         let impact = ManageEpisodes.monitorImpact(detail: d, allRows: all, deleting: pick(items, [1, 101, 102, 103]))
-        XCTAssertEqual(impact, ManageMonitorImpact(multiVersion: true, otherVersionIds: [], defaultStop: true))
+        XCTAssertEqual(impact, ManageMonitorImpact(multiVersion: true, otherVersionIds: []))
     }
 
-    func testScopedSheetStillSeesTheOtherVersionsFiles() throws {
-        let (d, all, _) = try board(uhd: true, uhdFiles: true)
-        let hdOnly = ManagedFileRules.items(all, detail: d, scopeVersionIds: [1], season: nil)
-        XCTAssertFalse(ManageEpisodes.monitorImpact(detail: d, allRows: all, deleting: pick(hdOnly, [1])).defaultStop)
+    func testSingleVersionDefaultsOff() throws {
+        let (d, all, items) = try board(uhd: nil, uhdFiles: false)
+        XCTAssertFalse(ManageEpisodes.monitorImpact(detail: d, allRows: all, deleting: pick(items, [1])).defaultStop)
     }
 
     func testSeasonPackSendsEveryEpisodeItCovers() throws {

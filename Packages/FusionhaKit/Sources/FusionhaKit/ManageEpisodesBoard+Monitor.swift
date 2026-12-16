@@ -11,44 +11,30 @@ public struct ManageMonitorImpact: Sendable, Equatable {
     public let multiVersion: Bool
     /// The monitored versions not being cleared (they stop searching too), in tier order.
     public let otherVersionIds: [Int]
-    /// The toggle's default.
+    /// The toggle's default: always off, so a clean-up leaves the episodes
+    /// Wanted and searched for (held-review spec §3.6b, owner 2026-12-16;
+    /// the web does the same). Turning it on is the owner's choice.
     public let defaultStop: Bool
 
-    public static let single = ManageMonitorImpact(multiVersion: false, otherVersionIds: [], defaultStop: true)
+    public init(multiVersion: Bool, otherVersionIds: [Int], defaultStop: Bool = false) {
+        self.multiVersion = multiVersion
+        self.otherVersionIds = otherVersionIds
+        self.defaultStop = defaultStop
+    }
+
+    public static let single = ManageMonitorImpact(multiVersion: false, otherVersionIds: [])
 }
 
 extension ManageEpisodes {
-    /// OFF when any deleted episode still has a file, or a monitored wanted
-    /// (fileless) slot, in a version not being cleared; ON for a one-version
-    /// title and when every version of those episodes is being cleared.
-    /// `allRows` is the title's whole file list, not the sheet's scope.
+    /// The title's monitored versions beyond the ones being cleared: with
+    /// more than one, unmonitoring also stops them searching.
     public static func monitorImpact(detail: ItemDetail, allRows: [ManagedFileRow],
                                      deleting: [ManagedFileItem]) -> ManageMonitorImpact {
         let monitored = detail.orderedEditions.filter(\.monitored)
         guard monitored.count > 1 else { return .single }
-        let deletingIds = Set(deleting.map(\.id))
         let clearing = Set(deleting.map(\.row.versionId))
         let others = monitored.filter { !clearing.contains($0.id) }.map(\.id)
-
-        // Per deleted episode: the versions being cleared for it, and the
-        // versions that still hold a file for it once the delete is done.
-        var cleared: [String: Set<Int>] = [:]
-        for item in deleting {
-            for e in item.row.episodes { cleared[key(item.row.season, e), default: []].insert(item.row.versionId) }
-        }
-        var kept: [String: Set<Int>] = [:]
-        for row in allRows where !deletingIds.contains(row.fileId) {
-            for e in row.episodes {
-                let k = key(row.season, e)
-                if cleared[k] != nil { kept[k, default: []].insert(row.versionId) }
-            }
-        }
-        let keepsElsewhere = cleared.contains { k, versions in
-            let keeping = kept[k] ?? []
-            if keeping.contains(where: { !versions.contains($0) }) { return true }
-            return monitored.contains { !versions.contains($0.id) && !keeping.contains($0.id) }
-        }
-        return ManageMonitorImpact(multiVersion: true, otherVersionIds: others, defaultStop: !keepsElsewhere)
+        return ManageMonitorImpact(multiVersion: true, otherVersionIds: others)
     }
 
     /// The sheet's rows with the episodes the server just unmonitored drawn
@@ -64,5 +50,4 @@ extension ManageEpisodes {
         }
     }
 
-    private static func key(_ season: Int?, _ episode: Int) -> String { "\(season ?? -1):\(episode)" }
 }
