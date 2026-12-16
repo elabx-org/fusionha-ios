@@ -31,8 +31,8 @@ struct QueueCardV2: View {
                         .foregroundStyle(page?.ink ?? Theme.txt)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    if let time = V2QueueTime.clock(lead.grabbedAt) {
-                        Text(time).font(.caption.monospacedDigit()).foregroundStyle(page?.inkMuted ?? Theme.mut)
+                    if let time = V2QueueTime.ago(lead.grabbedAt) {
+                        Text(time).font(.caption).foregroundStyle(page?.inkMuted ?? Theme.mut)
                     }
                 }
                 Text(subtitle)
@@ -41,7 +41,8 @@ struct QueueCardV2: View {
                     .lineLimit(1)
                     .padding(.top, 1)
                 ForEach(downloads.prefix(maxLanes)) { item in
-                    QueueLaneV2(model: QueueLaneModel(item, telemetry: telemetry[item.id]))
+                    QueueLaneV2(model: QueueLaneModel(item, telemetry: telemetry[item.id]),
+                                episode: severalEpisodes ? V2QueueTime.episodeCode(item.episodeLabel) : nil)
                         .padding(.top, 9)
                 }
                 if downloads.count > maxLanes {
@@ -56,10 +57,18 @@ struct QueueCardV2: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// Downloads of different episodes in one card (a held pair, a run of singles).
+    private var severalEpisodes: Bool {
+        Set(downloads.compactMap(\.episodeLabel)).count > 1
+    }
+
     /// "S1 E7 · Immolation", else the movie's year and what triggered it.
     private var subtitle: String {
         var parts: [String] = []
-        if let label = QueueCardText.subtitle(lead) { parts.append(label) } else { parts.append("Movie") }
+        if severalEpisodes {
+            // Each lane names its own episode; the lead's would read as the only one.
+            if let season = V2QueueTime.season(lead.episodeLabel) { parts.append(season) }
+        } else if let label = QueueCardText.subtitle(lead) { parts.append(label) } else { parts.append("Movie") }
         if downloads.count > 1, Set(downloads.map(\.tier)).count == downloads.count {
             parts.append(downloads.map(\.tier.badgeLetters).joined(separator: " and "))
         } else if downloads.count > 1 {
@@ -73,13 +82,15 @@ struct QueueCardV2: View {
 /// One version's lane: badge, words, amount; the bar; the release line.
 struct QueueLaneV2: View {
     let model: QueueLaneModel
+    /// "E01" when the card's lanes are different episodes.
+    var episode: String? = nil
     @Environment(\.pagePalette) private var page
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 EditionBadge(tier: model.tier, state: model.badge, showsCount: false)
-                Text(model.label)
+                Text(episode.map { "\($0) · \(model.label)" } ?? model.label)
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(page?.ink ?? Theme.txt)
                     .lineLimit(1)
@@ -151,9 +162,35 @@ struct V2SelectCheck: View {
 }
 
 /// The queue's clock times ("17:42").
+/// When a download was grabbed, relative ("3 hours ago", "yesterday",
+/// "8 days ago"): a bare clock time read like a duration and hid the day.
 enum V2QueueTime {
+    /// "E01" from "S01E01 · Episode 1" (also "E13-E14" from a multi-episode code).
+    static func episodeCode(_ label: String?) -> String? {
+        guard let code = label?.components(separatedBy: " · ").first, !code.isEmpty else { return nil }
+        guard let e = code.firstIndex(of: "E"), code.first == "S" else { return code }
+        return String(code[e...])
+    }
+
+    /// "Season 1" from "S01E01 · Episode 1".
+    static func season(_ label: String?) -> String? {
+        guard let code = label?.components(separatedBy: " · ").first, code.first == "S",
+              let e = code.firstIndex(of: "E"), let n = Int(code[code.index(after: code.startIndex)..<e]) else { return nil }
+        return "Season \(n)"
+    }
+
+    /// A clock time ("15:26"), for times that are today by nature (next run, rest until).
     static func clock(_ iso: String?) -> String? {
         guard let date = ServerTime.parse(iso) else { return nil }
         return date.formatted(date: .omitted, time: .shortened)
+    }
+
+    static func ago(_ iso: String?, now: Date = .now) -> String? {
+        guard let date = ServerTime.parse(iso) else { return nil }
+        if now.timeIntervalSince(date) < 60 { return "just now" }
+        let f = RelativeDateTimeFormatter()
+        f.dateTimeStyle = .named
+        f.unitsStyle = .full
+        return f.localizedString(for: date, relativeTo: now)
     }
 }

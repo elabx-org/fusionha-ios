@@ -31,8 +31,8 @@ struct HeldRowSummary: View {
                             .lineLimit(1)
                         EditionBadge(tier: item.tier, state: .held, showsCount: false)
                         Spacer(minLength: 4)
-                        if let time = V2QueueTime.clock(item.grabbedAt) {
-                            Text(time).font(.caption.monospacedDigit()).foregroundStyle(page?.inkMuted ?? Theme.mut)
+                        if let time = V2QueueTime.ago(item.grabbedAt) {
+                            Text(time).font(.caption).foregroundStyle(page?.inkMuted ?? Theme.mut)
                         }
                     }
                     Text(HeldDecisionCopy.subtitle(item))

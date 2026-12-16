@@ -52,6 +52,14 @@ struct V2QueueSections: View {
                     .v2ClearsColumn()
             }
         } content: {
+            if section == .needs, let causes = HeldCauses.line(list) {
+                Text(causes)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.mut)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityLabel("Held because: \(causes)")
+            }
             ForEach(entries) { entry in
                 switch entry {
                 case .solo(let item, _): row(item, downloads: [item])
