@@ -95,6 +95,20 @@ final class MIProblemGroupingTests: XCTestCase {
                        [.otherEpisode, .inLibrary, .shorter, .mislabeled, .imported, .noMatch, .notUpgrade, .new])
     }
 
+    /// A 4K file held on a title with no 4K version: the server says "add one
+    /// first", so it is never "new · fills the empty slot" and can't import.
+    func testServerBlockedEmptySlotNeedsALook() throws {
+        let reason = "this is a UHD-2160p file but “All of a Sudden” has no UHD-2160p edition — add one first"
+        let rows = try decode([
+            row(1, ["status_reason": reason]),
+            // The owner skipped this held row: their choice stays offered, not a block.
+            row(2, ["status_reason": "Skipped", "replace_choice": "keep_current"]),
+        ])
+        XCTAssertEqual(MIProblemGrouping.problem(rows[0]), .needsLook)
+        XCTAssertFalse(MIProblemGrouping.options(rows[0], rows: rows).contains(.importFile))
+        XCTAssertEqual(MIProblemGrouping.problem(rows[1]), .new)
+    }
+
     func testShorterNeedsBothRuntimesAndAClearGap() throws {
         let rows = try decode([
             row(1, ["existing_file": existing(upgrade: true, runtime: 1400)]),  // 22 vs 23 min: an upgrade

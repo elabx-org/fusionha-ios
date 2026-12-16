@@ -94,7 +94,8 @@ public enum MIProblemGrouping {
         if r.measured?.mislabeled == true, r.mismatchChoice == nil { return .mislabeled }
         if r.existingFile?.verdict?.upgrade == false { return .notUpgrade }
         if needsLook(r) { return .needsLook }
-        return r.existingFile != nil ? .upgrade : .new
+        if r.existingFile == nil { return serverBlocked(r) ? .needsLook : .new }
+        return .upgrade
     }
 
     static func inLibrary(_ r: ManualImportRow) -> Bool {
@@ -108,6 +109,14 @@ public enum MIProblemGrouping {
         if r.match.confidence == "medium", r.itemOverridden != true { return true }
         let status = ManualImportRules.status(r)
         return status == .lowConfidence || status == .noEpisode
+    }
+
+    /// A file with no copy to replace that the server still flags with a reason
+    /// (e.g. "this is a UHD-2160p file but … has no UHD-2160p edition — add one
+    /// first"): never "fills the empty slot", whatever the client would infer.
+    static func serverBlocked(_ r: ManualImportRow) -> Bool {
+        // A held row the owner skipped also reads needs_attention: that's their choice, not a block.
+        r.status == "needs_attention" && r.replaceChoice == nil && !(r.statusReason ?? "").isEmpty
     }
 
     /// Both runtimes in whole minutes, when both files were probed. `shorter`

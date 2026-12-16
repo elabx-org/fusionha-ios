@@ -64,10 +64,13 @@ extension View {
                 .padding(.top, 26)
                 .padding(.bottom, 14)
                 .background {
+                    // Opaque from the button down: the note under it is plain text,
+                    // and the panel's own text showed through a translucent fade.
                     LinearGradient(stops: [.init(color: Theme.bg.opacity(0), location: 0),
-                                           .init(color: Theme.bg.opacity(0.85), location: 0.45)],
+                                           .init(color: Theme.bg, location: 0.4)],
                                    startPoint: .top, endPoint: .bottom)
                         .allowsHitTesting(false)
+                        .ignoresSafeArea(edges: .bottom)
                 }
         }
     }
