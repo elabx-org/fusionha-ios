@@ -2,7 +2,7 @@ import Foundation
 
 /// "Needs you" grouped by cause (held-review redesign, owner-approved
 /// 2026-12-16): each hold's server code, counted once per title, largest
-/// first. Uses the queue rows' `held` copy until the server's
+/// first. Uses each row's `held_cause` (else `held`) until the server's
 /// `/held/summary` ships its own labels.
 public enum HeldCauses {
     public struct Cause: Sendable, Equatable {
@@ -16,7 +16,7 @@ public enum HeldCauses {
         var shorts: [String: String] = [:]
         var titles: [String: Set<Int>] = [:]
         for item in items {
-            guard let held = item.held else { continue }
+            guard let held = item.cause else { continue }
             if shorts[held.code] == nil { order.append(held.code); shorts[held.code] = held.short }
             titles[held.code, default: []].insert(item.mediaItemId)
         }

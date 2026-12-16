@@ -171,6 +171,11 @@ public struct QueueItem: Decodable, Sendable, Identifiable, Hashable {
     /// HELD rows (0.4.203+): the server's shared display copy, the same words
     /// the web card, the history and the app render.
     public var held: HeldDisplay? = nil
+    /// The decision-card vocabulary for the same hold (held-review plan,
+    /// e.g. `would_orphan`, `tier_mismatch`); read it first, else `held`.
+    public var heldCause: HeldDisplay? = nil
+    /// The hold's cause: `held_cause` when the server sends it, else `held`.
+    public var cause: HeldDisplay? { heldCause ?? held }
     public let warning: String?
     public let nextStep: String?
     public let hasDownloadedFile: Bool?

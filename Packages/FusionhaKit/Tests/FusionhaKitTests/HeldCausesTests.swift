@@ -25,6 +25,16 @@ final class HeldCausesTests: XCTestCase {
                        "Splits an episode pair: 2 · Resolution doesn't match its name: 1")
     }
 
+    func testHeldCauseWinsOverHeld() throws {
+        var row: [String: Any] = ["id": 1, "title": "T", "status": "held", "media_item_id": 1, "size": 1.0,
+                                  "sizeleft": 0.0, "progress": 100.0, "stalled": false, "needs_attention": false,
+                                  "edition_id": 1, "version_id": 1, "tier": "HD-1080p"]
+        row["held"] = ["code": "multi_episode_orphan", "short": "splits an episode pair", "text": "x."]
+        row["held_cause"] = ["code": "would_orphan", "short": "would leave E02 without a file", "text": "y."]
+        let item = try APIClient.decoder.decode(QueueItem.self, from: JSONSerialization.data(withJSONObject: row))
+        XCTAssertEqual(HeldCauses.causes([item]).first?.code, "would_orphan")
+    }
+
     func testOneCauseHasNoLine() throws {
         let items = try [item(1, title: 1, code: "not_an_upgrade", short: "not an upgrade")]
         XCTAssertNil(HeldCauses.line(items))
