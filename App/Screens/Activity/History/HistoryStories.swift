@@ -199,8 +199,8 @@ enum HistoryLogic {
         case "GRABBED": return "grabbed"
         case "IMPORTED": return "imported"
         case "GRAB_FAILED", "DOWNLOAD_FAILED", "FILE_MOVE_FAILED": return "failed"
-        case "DELETED": return "deleted"
-        case "RENAMED", "FILE_MOVED": return "renamed"
+        case "DELETED", "HELD_DUP_REMOVED": return "deleted"
+        case "RENAMED", "FILE_MOVED", "RETAGGED": return "renamed"
         default: return "grabbed"
         }
     }
@@ -218,6 +218,8 @@ enum HistoryLogic {
         case "NEEDS_ATTENTION": return ("Needs attention", Theme.miss)
         case "RENUMBERED": return ("Numbering fixed", Theme.edition)
         case "RETARGETED": return ("Moved to edition", Theme.edition)
+        case "RETAGGED": return ("Re-tagged", Theme.edition)
+        case "HELD_DUP_REMOVED": return ("Duplicate removed", Theme.miss)
         default: return (type.replacingOccurrences(of: "_", with: " ").capitalized, Theme.mut)
         }
     }
